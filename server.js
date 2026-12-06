@@ -52,18 +52,20 @@ app.get('/api/catalog',ah(async(_,res)=>res.json({
   locations:await q('SELECT * FROM locations ORDER BY id'),
   plans:await q('SELECT * FROM plans WHERE active ORDER BY price')})));
 app.get('/api/settings',ah(async(_,res)=>{
-  const o={};(await q('SELECT * FROM settings')).forEach(r=>o[r.key]=r.value);delete o.ptero_key;delete o.discord_bot_token;res.json(o)}));
+  const o={};(await q('SELECT * FROM settings')).forEach(r=>o[r.key]=r.value);delete o.ptero_key;delete o.discord_bot_token;delete o.discord_webhook_url;res.json(o)}));
 
 // ---------- Discord order alerts (token + channel set in Admin > Settings) ----------
 async function notify(title,fields,color=0x00A3FF){
   try{
     const o={};(await q('SELECT * FROM settings')).forEach(r=>o[r.key]=r.value);
     const tk=(o.discord_bot_token||'').trim().replace(/^Bot\s+/i,''),ch=(o.discord_channel_id||'').trim();
-    if(!tk||!ch)return 'Discord bot token / channel ID not set';
-    const r=await fetch(`https://discord.com/api/v10/channels/${ch}/messages`,{method:'POST',headers:{Authorization:'Bot '+tk,'Content-Type':'application/json'},
+    const wh=(o.discord_webhook_url||'').trim();
+    if(!wh&&(!tk||!ch))return 'Set a Webhook URL, or Bot token + Channel ID';
+    const r=await fetch(wh||`https://discord.com/api/v10/channels/${ch}/messages`,{method:'POST',headers:{...(wh?{}:{Authorization:'Bot '+tk}),'Content-Type':'application/json'},
       body:JSON.stringify({embeds:[{title,color,url:BASE+'/admin',fields:fields.map(f=>({...f,value:String(f.value||'—').slice(0,1000)})),timestamp:new Date().toISOString(),footer:{text:'QuantaForge · open Admin > Payments'}}]})});
     if(r.ok)return null;
     const t=await r.text();console.error('discord fail',r.status,t.slice(0,200));
+    if(/^\s*</.test(t))return 'Discord is blocking this server\'s IP (Cloudflare '+r.status+'). Render shared IPs get blocked sometimes. Try again later, or redeploy (Clear build cache & deploy) to get a new IP.';
     return 'Discord said '+r.status+': '+(r.status===401?'invalid bot token':r.status===403?'bot lacks permission in that channel':r.status===404?'channel not found or bot not in that server':t.slice(0,120));
   }catch(e){console.error('discord',e.message);return e.message}
 }
@@ -220,7 +222,7 @@ for(const [t,c] of Object.entries(T)){
 app.get('/api/admin/settings',admin,ah(async(_,res)=>{
   const o={};(await q('SELECT * FROM settings')).forEach(r=>o[r.key]=r.value);res.json(o)}));
 app.put('/api/admin/settings',admin,ah(async(req,res)=>{
-  for(const k of ['upi_id','upi_name','support_url','fallback_qr','panel_url','ptero_key','ptero_nest','ptero_egg','announce','logo','hero_img','discord','youtube','instagram','whatsapp','discord_bot_token','discord_channel_id'])
+  for(const k of ['upi_id','upi_name','support_url','fallback_qr','panel_url','ptero_key','ptero_nest','ptero_egg','announce','logo','hero_img','discord','youtube','instagram','whatsapp','discord_bot_token','discord_channel_id','discord_webhook_url'])
     if(k in req.body)await q('INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=$2',[k,String(req.body[k]||'')]);
   res.json({ok:true})}));
 
